@@ -36,7 +36,7 @@ from modules.apihelper.client.components.hyperion import Hyperion, HyperionBase
 from modules.apihelper.error import APIHelperException
 from modules.apihelper.models.genshin.hyperion import ArtworkImage, PostTypeEnum
 from modules.errorpush import SentryClient
-from utils.helpers import sha1
+from utils.helpers import cache_dir, sha1
 from utils.log import logger
 
 if TYPE_CHECKING:
@@ -80,6 +80,8 @@ class PostConfig(Settings):
 
 CHECK_POST, SEND_POST, CHECK_COMMAND, GTE_DELETE_PHOTO = range(10900, 10904)
 GET_POST_CHANNEL, GET_TAGS, GET_TEXT, GET_VIDEO = range(10904, 10908)
+# 拉取失败后的重试间隔（秒），累计尝试次数为 len(FETCH_RETRY_DELAYS) + 1
+FETCH_RETRY_DELAYS = (10, 30)
 post_config = PostConfig()
 
 
@@ -93,7 +95,7 @@ class Post(Plugin.Conversation):
     def __init__(self, redis: RedisDB, group_service: GroupService):
         self.gids = [2]
         self.ffmpeg_enable = False
-        self.cache_dir = os.path.join(os.getcwd(), "cache")
+        self.cache_dir = cache_dir
         self.cache = redis.client
         self.cache_key = "plugin:post:pushed"
         self.group_service = group_service
@@ -432,12 +434,40 @@ class Post(Plugin.Conversation):
                     break
         return tags
 
+    @staticmethod
+    async def fetch_with_retry(func, *args, desc: str = "数据", **kwargs):
+        """带重试的拉取封装，自动推送与手动推送共用。
+
+        失败后依次等待 10 秒、30 秒重试，累计失败 3 次后抛出最后一次异常。
+        """
+        max_attempts = len(FETCH_RETRY_DELAYS) + 1
+        last_exc: Optional[Exception] = None
+        for attempt in range(1, max_attempts + 1):
+            try:
+                return await func(*args, **kwargs)
+            except Exception as exc:  # 需要覆盖网络/解析等多类失败
+                last_exc = exc
+                logger.warning("%s拉取失败 第[%s/%s]次 原因[%s]", desc, attempt, max_attempts, repr(exc))
+                if attempt < max_attempts:
+                    delay = FETCH_RETRY_DELAYS[attempt - 1]
+                    logger.info("%s将在 %s 秒后进行第[%s/%s]次重试", desc, delay, attempt + 1, max_attempts)
+                    await asyncio.sleep(delay)
+        logger.error("%s拉取失败，已累计失败 %s 次，放弃重试", desc, max_attempts, exc_info=last_exc)
+        if last_exc is not None:
+            raise last_exc
+
     async def fetch_post_data(self, post_id: int, post_type: "PostTypeEnum") -> FetchedPostData:
         """获取文章数据的核心函数，可被自动推送和手动推送共用"""
         bbs = self.get_bbs_client(post_type)
-        post_info = await bbs.get_post_info(self.gids[0], post_id)
-        post_images = await bbs.get_images_by_post_id(self.gids[0], post_id)
-        await bbs.close()
+        try:
+            post_info = await self.fetch_with_retry(
+                bbs.get_post_info, self.gids[0], post_id, desc=f"文章信息 post_id[{post_id}]"
+            )
+            post_images = await self.fetch_with_retry(
+                bbs.get_images_by_post_id, self.gids[0], post_id, desc=f"文章图片 post_id[{post_id}]"
+            )
+        finally:
+            await bbs.close()
         post_images = await self.gif_to_mp4(post_images)
         if video_urls := post_info.video_urls:
             video_files = await self.prepare_video_file(video_urls)

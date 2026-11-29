@@ -5,6 +5,9 @@ from abc import abstractmethod, ABC
 from time import time
 from typing import List, Tuple, Dict
 
+import aiofiles
+
+from utils.helpers import cache_dir, sha1
 from ..base.hyperionrequest import HyperionRequest
 from ...models.genshin.hyperion import (
     PostInfo,
@@ -102,15 +105,25 @@ class HyperionBase(ABC):
         _, _file_extension = os.path.splitext(filename)
         file_extension = _file_extension.lower()
         is_image = file_extension in ".jpg" or file_extension in ".jpeg" or file_extension in ".png"
-        response = await client.get(
-            url, params=Hyperion.get_images_params(resize=2000) if is_image else None, de_json=False
-        )
+        # 以 URL 哈希作为缓存文件名，命中缓存时直接读取本地文件，避免重复请求消耗流量
+        cache_file = os.path.join(cache_dir, sha1(url) + file_extension)
+        if os.path.exists(cache_file):
+            async with aiofiles.open(cache_file, mode="rb") as f:
+                content = await f.read()
+        else:
+            response = await client.get(
+                url, params=Hyperion.get_images_params(resize=2000) if is_image else None, de_json=False
+            )
+            content = response.content
+            if content:
+                async with aiofiles.open(cache_file, mode="wb") as f:
+                    await f.write(content)
         return ArtworkImage.gen(
             art_id=art_id,
             page=page,
             file_name=filename,
             file_extension=file_extension.split(".")[-1],
-            data=response.content,
+            data=content,
             url=url,
         )
 

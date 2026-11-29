@@ -15,7 +15,7 @@ from typing_extensions import ParamSpec
 
 from utils.const import REQUEST_HEADERS
 
-__all__ = ("sha1", "gen_pkg", "async_re_sub", "execute", "isabstract", "download_resource")
+__all__ = ("sha1", "gen_pkg", "async_re_sub", "execute", "isabstract", "download_resource", "cache_dir")
 
 
 T = TypeVar("T")
