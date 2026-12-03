@@ -166,7 +166,8 @@ class AvatarListPlugin(Plugin):
         avatar_uri = avatar_path.as_uri() if avatar_path else ""
         weapon_path = (
             self.assets_service.weapon.icon(chara.weapon.id)
-            if chara.weapon.ascension < 2
+            # 星锋剑突破 2 阶后不发生外观变化，所以只有一种图标
+            if chara.weapon.ascension < 2 or chara.weapon.id == 11521
             else self.assets_service.weapon.awaken(chara.weapon.id)
         )
         weapon_uri = weapon_path.as_uri() if weapon_path else ""
