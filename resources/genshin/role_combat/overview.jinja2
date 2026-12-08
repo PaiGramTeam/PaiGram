@@ -44,6 +44,8 @@
                 {% set diff_str = "困难" %}
                 {% elif diff == 4 %}
                 {% set diff_str = "卓越" %}
+                {% elif diff == 5 %}
+                {% set diff_str = "月谕" %}
                 {% endif %}
                 <div>挑战难度：{{ diff_str }}</div>
                 <div>最佳记录: 第 {{ stat.max_round_id }} 幕</div>
